@@ -34,7 +34,7 @@ describe("contatos de imprensa", () => {
   });
 
   it("o agente pega os pendentes com e-mail e grava o envio", async () => {
-    await create({ contacts: [{ name: "A", email: "a@x.com" }, { name: "B" }, { name: "C", email: "c@x.com" }] });
+    await create({ contacts: [{ name: "A", email: "a@x.com", type: "revista" }, { name: "B" }, { name: "C", email: "c@x.com" }] });
     const pend = (await env.app.inject({ url: `${base()}/contacts?status=pendente&com_email=1&limit=1`, headers: auth() })).json();
     expect(pend.map((c: { name: string }) => c.name)).toEqual(["A"]);
 
@@ -45,7 +45,7 @@ describe("contatos de imprensa", () => {
       payload: { status: "rascunho", subject: "Fã-clube do Rush lança portal", short_message: "Oi! Olha o portal" },
     });
     expect(upd.statusCode, upd.body).toBe(200);
-    expect(upd.json()).toMatchObject({ status: "rascunho", subject: "Fã-clube do Rush lança portal" });
+    expect(upd.json()).toMatchObject({ status: "rascunho", subject: "Fã-clube do Rush lança portal", type: "revista" });
     expect(upd.json().sent_at).toBeTruthy();
 
     const summary = (await env.app.inject({ url: `${base()}/summary`, headers: auth() })).json();

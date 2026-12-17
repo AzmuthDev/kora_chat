@@ -32,6 +32,8 @@ const contact = z.object({
 const patch = contact
   .partial()
   .extend({
+    // Sem default aqui: no PATCH, tipo ausente fica como está (o default do cadastro trocava para "portal").
+    type: z.enum(PRESS_TYPES).optional(),
     status: z.enum(PRESS_STATUSES).optional(),
     subject: text(200),
     short_message: text(600),
