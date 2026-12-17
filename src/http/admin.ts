@@ -13,6 +13,7 @@ import { linkStatsByFlow } from "../store/links.js";
 import { accountRoleOf, createAccount } from "../store/team.js";
 import { registerTeamRoutes, requireAccountAdmin } from "./team.js";
 import { registerPlatformRoutes } from "./platform.js";
+import { registerPressRoutes } from "./press.js";
 import { registerSimulatorRoutes } from "./simulator.js";
 import { registerUserRoutes } from "./users.js";
 import { isSameOrigin, resolvePrincipal } from "./auth.js";
@@ -334,5 +335,6 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AppDeps): void {
     registerUserRoutes(api, deps);
     registerTeamRoutes(api, deps);
     registerPlatformRoutes(api, deps);
+    registerPressRoutes(api, deps);
   });
 }

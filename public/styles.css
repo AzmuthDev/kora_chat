@@ -1494,3 +1494,14 @@ dialog.media-dialog:not([open]) {
   margin-top: 0.5rem;
   max-width: 24rem;
 }
+
+/* Imprensa: contadores no topo */
+.press-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  align-items: baseline;
+}
+.press-summary strong {
+  font-size: 1.4rem;
+}

@@ -1,0 +1,72 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { auth, setup, type TestEnv } from "./helpers.js";
+
+let env: TestEnv;
+beforeEach(async () => {
+  env = await setup();
+});
+afterEach(async () => {
+  await env?.close();
+});
+
+const base = () => `/api/accounts/${env.accountId}/press`;
+
+async function create(payload: Record<string, unknown>) {
+  return env.app.inject({ method: "POST", url: `${base()}/contacts`, headers: auth(), payload });
+}
+
+describe("contatos de imprensa", () => {
+  it("cadastra em lote, normaliza e pula e-mail repetido", async () => {
+    const res = await create({
+      contacts: [
+        { name: "Ana", outlet: "Roque Reverso", type: "jornalista", email: " Ana@Exemplo.com ", whatsapp: "+55 (31) 90000-0000", x_handle: "@ana" },
+        { name: "Whiplash", type: "portal", email: "redacao@whiplash.exemplo" },
+        { name: "Ana de novo", email: "ana@exemplo.com" },
+        { name: "Banda sem e-mail", type: "banda", whatsapp: "5531911112222" },
+      ],
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json()).toMatchObject({ created: 3, skipped: 1 });
+
+    const list = (await env.app.inject({ url: `${base()}/contacts`, headers: auth() })).json();
+    expect(list).toHaveLength(3);
+    expect(list[0]).toMatchObject({ name: "Ana", email: "ana@exemplo.com", whatsapp: "5531900000000", x_handle: "ana", status: "pendente" });
+  });
+
+  it("o agente pega os pendentes com e-mail e grava o envio", async () => {
+    await create({ contacts: [{ name: "A", email: "a@x.com" }, { name: "B" }, { name: "C", email: "c@x.com" }] });
+    const pend = (await env.app.inject({ url: `${base()}/contacts?status=pendente&com_email=1&limit=1`, headers: auth() })).json();
+    expect(pend.map((c: { name: string }) => c.name)).toEqual(["A"]);
+
+    const upd = await env.app.inject({
+      method: "PATCH",
+      url: `${base()}/contacts/${pend[0].id}`,
+      headers: auth(),
+      payload: { status: "rascunho", subject: "Fã-clube do Rush lança portal", short_message: "Oi! Olha o portal" },
+    });
+    expect(upd.statusCode, upd.body).toBe(200);
+    expect(upd.json()).toMatchObject({ status: "rascunho", subject: "Fã-clube do Rush lança portal" });
+    expect(upd.json().sent_at).toBeTruthy();
+
+    const summary = (await env.app.inject({ url: `${base()}/summary`, headers: auth() })).json();
+    expect(summary).toMatchObject({ pendente: 2, rascunho: 1, enviados_hoje: 1 });
+  });
+
+  it("recusa status inválido, e-mail duplicado na edição e campo desconhecido", async () => {
+    const { ids } = (await create({ contacts: [{ name: "A", email: "a@x.com" }, { name: "B", email: "b@x.com" }] })).json();
+    const url = `${base()}/contacts/${ids[1]}`;
+    expect((await env.app.inject({ method: "PATCH", url, headers: auth(), payload: { status: "voando" } })).statusCode).toBe(400);
+    expect((await env.app.inject({ method: "PATCH", url, headers: auth(), payload: { account_id: "x" } })).statusCode).toBe(400);
+    expect((await env.app.inject({ method: "PATCH", url, headers: auth(), payload: { email: "a@x.com" } })).statusCode).toBe(409);
+  });
+
+  it("apaga e não enxerga contato de outra empresa", async () => {
+    const { ids } = (await create({ name: "A", email: "a@x.com" })).json();
+    const other = (await env.app.inject({ method: "POST", url: "/api/accounts", headers: auth(), payload: { name: "Outra" } })).json();
+    const foreign = await env.app.inject({ method: "DELETE", url: `/api/accounts/${other.id}/press/contacts/${ids[0]}`, headers: auth() });
+    expect(foreign.statusCode).toBe(404);
+    const del = await env.app.inject({ method: "DELETE", url: `${base()}/contacts/${ids[0]}`, headers: auth() });
+    expect(del.statusCode).toBe(200);
+    expect((await env.app.inject({ url: `${base()}/contacts`, headers: auth() })).json()).toHaveLength(0);
+  });
+});

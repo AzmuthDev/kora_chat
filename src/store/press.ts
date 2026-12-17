@@ -1,0 +1,136 @@
+/**
+ * Assessoria de imprensa: contatos para receber o release e o andamento de cada envio.
+ * O painel cadastra e acompanha; o agente do n8n lê os pendentes e grava o que fez.
+ */
+import { randomUUID } from "node:crypto";
+import type { Queryable } from "../db/index.js";
+
+export const PRESS_TYPES = ["jornalista", "portal", "radio", "revista", "podcast", "banda", "outro"] as const;
+export const PRESS_STATUSES = ["pendente", "rascunho", "enviado", "links_prontos", "respondeu", "descartado", "erro"] as const;
+export type PressStatus = (typeof PRESS_STATUSES)[number];
+
+/** Status que contam como "o release saiu": gravam sent_at quando ninguém informou a data. */
+const SENT_STATUSES: readonly PressStatus[] = ["rascunho", "enviado", "links_prontos"];
+
+export type PressContactInput = {
+  name: string;
+  outlet?: string | null;
+  type?: (typeof PRESS_TYPES)[number];
+  email?: string | null;
+  whatsapp?: string | null;
+  x_handle?: string | null;
+  hook?: string | null;
+  source_url?: string | null;
+  notes?: string | null;
+};
+
+export type PressContactPatch = Partial<PressContactInput> & {
+  status?: PressStatus;
+  subject?: string | null;
+  short_message?: string | null;
+  last_error?: string | null;
+  sent_at?: string | null;
+};
+
+const COLUMNS = `id, name, outlet, type, email, whatsapp, x_handle, hook, source_url, notes, status,
+  subject, short_message, last_error, sent_at, created_at, updated_at`;
+
+const blank = (v: string | null | undefined) => (v == null || v.trim() === "" ? null : v.trim());
+
+/** Deixa e-mail, WhatsApp e @ no formato que o banco guarda. */
+function normalize<T extends Partial<PressContactInput>>(c: T): T {
+  const out = { ...c };
+  if ("email" in c) out.email = blank(c.email)?.toLowerCase() ?? null;
+  if ("whatsapp" in c) out.whatsapp = blank(c.whatsapp)?.replace(/\D/g, "") || null;
+  if ("x_handle" in c) out.x_handle = blank(c.x_handle)?.replace(/^@/, "") ?? null;
+  for (const k of ["outlet", "hook", "source_url", "notes"] as const) if (k in c) out[k] = blank(c[k]);
+  return out;
+}
+
+export async function listPressContacts(
+  q: Queryable,
+  accountId: string,
+  opts: { status?: PressStatus; limit?: number; withEmail?: boolean } = {},
+) {
+  const where = ["account_id = $1"];
+  const params: unknown[] = [accountId];
+  if (opts.status) {
+    params.push(opts.status);
+    where.push(`status = $${params.length}`);
+  }
+  if (opts.withEmail) where.push("email IS NOT NULL");
+  const limit = Math.min(Math.max(opts.limit ?? 500, 1), 1000);
+  // Pendentes saem na ordem em que entraram, para o agente pegar os mais antigos primeiro.
+  const { rows } = await q.query(
+    `SELECT ${COLUMNS} FROM press_contacts WHERE ${where.join(" AND ")} ORDER BY created_at, id LIMIT ${limit}`,
+    params,
+  );
+  return rows;
+}
+
+export async function pressSummary(q: Queryable, accountId: string): Promise<Record<string, number>> {
+  const { rows } = await q.query<{ status: string; n: number | string }>(
+    "SELECT status, COUNT(*) AS n FROM press_contacts WHERE account_id = $1 GROUP BY status",
+    [accountId],
+  );
+  const counts: Record<string, number> = Object.fromEntries(PRESS_STATUSES.map((s) => [s, 0]));
+  for (const r of rows) counts[r.status] = Number(r.n);
+  // Enviados hoje (fuso do servidor): base do limite diário do agente.
+  const today = await q.query<{ n: number | string }>(
+    "SELECT COUNT(*) AS n FROM press_contacts WHERE account_id = $1 AND sent_at >= CURDATE()",
+    [accountId],
+  );
+  counts.enviados_hoje = Number(today.rows[0]?.n ?? 0);
+  return counts;
+}
+
+/** Cadastra vários de uma vez. E-mail que já existe na empresa é ignorado (conta em `skipped`). */
+export async function createPressContacts(q: Queryable, accountId: string, items: PressContactInput[]) {
+  let created = 0;
+  const ids: string[] = [];
+  for (const raw of items) {
+    const c = normalize(raw);
+    const id = randomUUID();
+    const res = await q.query(
+      `INSERT IGNORE INTO press_contacts (id, account_id, name, outlet, type, email, whatsapp, x_handle, hook, source_url, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [id, accountId, c.name.trim(), c.outlet ?? null, c.type ?? "portal", c.email ?? null, c.whatsapp ?? null,
+        c.x_handle ?? null, c.hook ?? null, c.source_url ?? null, c.notes ?? null],
+    );
+    const affected = res.affectedRows;
+    if (affected > 0) {
+      created++;
+      ids.push(id);
+    }
+  }
+  return { created, skipped: items.length - created, ids };
+}
+
+export async function getPressContact(q: Queryable, accountId: string, id: string) {
+  const { rows } = await q.query(`SELECT ${COLUMNS} FROM press_contacts WHERE account_id = $1 AND id = $2`, [accountId, id]);
+  return rows[0] ?? null;
+}
+
+export class DuplicateEmailError extends Error {}
+
+export async function updatePressContact(q: Queryable, accountId: string, id: string, patch: PressContactPatch) {
+  const p = normalize(patch);
+  if (p.status && SENT_STATUSES.includes(p.status) && p.sent_at === undefined) p.sent_at = new Date().toISOString();
+  if (p.status === "pendente" && p.sent_at === undefined) p.sent_at = null;
+  const fields = Object.entries(p).filter(([, v]) => v !== undefined);
+  if (!fields.length) return getPressContact(q, accountId, id);
+  const sets = fields.map(([k], i) => `${k} = $${i + 3}`);
+  const values = fields.map(([k, v]) => (k === "sent_at" && v ? new Date(v as string) : typeof v === "string" ? v.trim() : v));
+  try {
+    await q.query(`UPDATE press_contacts SET ${sets.join(", ")} WHERE account_id = $1 AND id = $2`, [accountId, id, ...values]);
+  } catch (err) {
+    if ((err as { code?: string }).code === "ER_DUP_ENTRY") throw new DuplicateEmailError("Já existe um contato com esse e-mail.");
+    throw err;
+  }
+  return getPressContact(q, accountId, id);
+}
+
+export async function deletePressContact(q: Queryable, accountId: string, id: string): Promise<boolean> {
+  const res = await q.query("DELETE FROM press_contacts WHERE account_id = $1 AND id = $2", [accountId, id]);
+  return (res.affectedRows) > 0;
+}

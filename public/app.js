@@ -8,6 +8,7 @@ const ROUTES = [
   { id: "automacoes", label: "Automações", render: renderAutomations },
   { id: "simulador", label: "Simulador", render: renderSimulator },
   { id: "contatos", label: "Contatos", render: renderContacts },
+  { id: "imprensa", label: "Imprensa", render: renderPress },
   { id: "mensagens", label: "Mensagens", render: renderMessages },
   { id: "equipe", label: "Equipe", render: renderTeam },
   { id: "plataforma", label: "Plataforma", render: renderPlatform, superadminOnly: true },
@@ -1642,6 +1643,243 @@ async function renderContacts(main) {
           h("p", { class: "muted" }, "Os contatos aparecem aqui quando alguém comenta num post ou manda uma DM. Use o simulador para gerar os primeiros."),
           h("a", { class: "button", href: "#/simulador" }, "Abrir simulador"),
         ),
+  );
+}
+
+// ---------------------------------------------------------------- assessoria de imprensa
+
+const PRESS_STATUS = {
+  pendente: ["Pendente", ""],
+  rascunho: ["Rascunho criado", "test"],
+  enviado: ["Enviado", "ok"],
+  links_prontos: ["Links prontos", "test"],
+  respondeu: ["Respondeu", "ok"],
+  descartado: ["Descartado", ""],
+  erro: ["Erro", "bad"],
+};
+const PRESS_TYPE = { jornalista: "Jornalista", portal: "Portal", radio: "Rádio", revista: "Revista", podcast: "Podcast", banda: "Banda", outro: "Outro" };
+
+/** CSV simples (vírgula ou ponto e vírgula, aspas opcionais). Aceita o cabeçalho da planilha modelo. */
+function parseCsv(text) {
+  const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
+  const sep = (firstLine.match(/;/g) ?? []).length > (firstLine.match(/,/g) ?? []).length ? ";" : ",";
+  const rows = [];
+  let row = [], field = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === sep) { row.push(field); field = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); rows.push(row); row = []; field = "";
+    } else field += ch;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  const [header, ...data] = rows.filter((r) => r.some((c) => c.trim()));
+  if (!header) return [];
+  const ALIAS = { nome: "name", veiculo: "outlet", "veículo": "outlet", tipo: "type", "e-mail": "email", x_usuario: "x_handle", x: "x_handle", gancho: "hook", fonte: "source_url", url_fonte: "source_url", observacoes: "notes", "observações": "notes" };
+  const keys = header.map((k) => { const n = k.trim().toLowerCase(); return ALIAS[n] ?? n; });
+  const allowed = ["name", "outlet", "type", "email", "whatsapp", "x_handle", "hook", "source_url", "notes"];
+  return data.map((cells) => {
+    const c = {};
+    keys.forEach((k, i) => { if (allowed.includes(k) && cells[i]?.trim()) c[k] = cells[i].trim(); });
+    if (c.type) {
+      const t = c.type.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+      c.type = PRESS_TYPE[t] ? t : "outro";
+    }
+    return c;
+  }).filter((c) => c.name);
+}
+
+async function renderPress(main) {
+  const filter = sessionStorage.getItem("imprensa.filtro") ?? "";
+  const [contacts, summary] = await Promise.all([
+    api(acc(`/press/contacts${filter ? `?status=${filter}` : ""}`)),
+    api(acc("/press/summary")),
+  ]);
+
+  async function setStatus(select, c) {
+    await withBusy(select, async () => {
+      await api(acc(`/press/contacts/${c.id}`), { method: "PATCH", body: { status: select.value } });
+      toast(`${c.name}: ${PRESS_STATUS[select.value][0]}`);
+      route();
+    });
+  }
+  async function remove(button, c) {
+    if (!confirm(`Apagar o contato ${c.name}?`)) return;
+    await withBusy(button, async () => {
+      await api(acc(`/press/contacts/${c.id}`), { method: "DELETE" });
+      toast(`${c.name} apagado`);
+      route();
+    });
+  }
+
+  const total = Object.entries(summary).filter(([k]) => k !== "enviados_hoje").reduce((a, [, n]) => a + n, 0);
+  const counters = h(
+    "div",
+    { class: "block press-summary" },
+    h("span", null, h("strong", null, String(total)), " contatos"),
+    h("span", null, h("strong", null, String(summary.pendente)), " pendentes"),
+    h("span", null, h("strong", null, String(summary.rascunho + summary.enviado + summary.links_prontos)), " já receberam"),
+    h("span", null, h("strong", null, String(summary.respondeu)), " responderam"),
+    h("span", null, h("strong", null, String(summary.enviados_hoje)), " hoje"),
+  );
+
+  const filterSelect = h(
+    "select",
+    {
+      "aria-label": "Filtrar por situação",
+      onchange: (e) => { safeSet(sessionStorage, "imprensa.filtro", e.currentTarget.value || null); route(); },
+    },
+    h("option", { value: "", selected: !filter }, "Todas as situações"),
+    Object.entries(PRESS_STATUS).map(([v, [l]]) => h("option", { value: v, selected: filter === v }, `${l} (${summary[v]})`)),
+  );
+
+  const table = contacts.length
+    ? h(
+        "div",
+        { class: "block table-wrap" },
+        h(
+          "table",
+          null,
+          h("thead", null, h("tr", null, ["Contato", "Canais", "Gancho", "Situação", "Enviado", ""].map((t) => h("th", { scope: "col" }, t)))),
+          h(
+            "tbody",
+            null,
+            contacts.map((c) =>
+              h(
+                "tr",
+                null,
+                h("td", null, h("strong", null, c.name), h("div", { class: "muted" }, [c.outlet, PRESS_TYPE[c.type]].filter(Boolean).join(" · "))),
+                h(
+                  "td",
+                  null,
+                  c.email ? h("div", null, c.email) : null,
+                  c.whatsapp ? h("div", { class: "muted" }, `WhatsApp ${c.whatsapp}`) : null,
+                  c.x_handle ? h("div", { class: "muted" }, `X @${c.x_handle}`) : null,
+                  !c.email && !c.whatsapp && !c.x_handle ? h("span", { class: "muted" }, "—") : null,
+                ),
+                h(
+                  "td",
+                  { class: "content" },
+                  c.hook ?? h("span", { class: "muted" }, "—"),
+                  c.subject ? h("div", { class: "muted small" }, `Assunto: ${c.subject}`) : null,
+                  c.last_error ? h("div", { class: "error-text small" }, c.last_error) : null,
+                ),
+                h(
+                  "td",
+                  null,
+                  h(
+                    "select",
+                    { "aria-label": `Situação de ${c.name}`, onchange: (e) => setStatus(e.currentTarget, c) },
+                    Object.entries(PRESS_STATUS).map(([v, [l]]) => h("option", { value: v, selected: c.status === v }, l)),
+                  ),
+                ),
+                h("td", null, c.sent_at ? dateTime(c.sent_at) : h("span", { class: "muted" }, "—")),
+                h("td", { class: "row-actions" }, h("button", { type: "button", class: "quiet", onclick: (e) => remove(e.currentTarget, c) }, "Apagar")),
+              ),
+            ),
+          ),
+        ),
+      )
+    : h(
+        "div",
+        { class: "block empty" },
+        h("h2", null, filter ? "Nenhum contato nesta situação" : "Nenhum contato de imprensa ainda"),
+        h("p", { class: "muted" }, "Cadastre um contato abaixo ou importe a lista de uma planilha (CSV)."),
+      );
+
+  const addErrors = h("p", { class: "form-errors", role: "alert" });
+  const addForm = h(
+    "form",
+    {
+      class: "form-body",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        addErrors.textContent = "";
+        const d = Object.fromEntries([...new FormData(addForm)].map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v));
+        await withBusy(e.submitter, async () => {
+          try {
+            const res = await api(acc("/press/contacts"), { method: "POST", body: d });
+            toast(res.created ? `${d.name} cadastrado` : "Esse e-mail já está na lista", res.created ? "info" : "error");
+          } catch (err) {
+            addErrors.textContent = err.message;
+            return;
+          }
+          route();
+        });
+      },
+    },
+    h(
+      "fieldset",
+      null,
+      h(
+        "div",
+        { class: "grid-2" },
+        h("label", null, "Nome", h("input", { name: "name", required: true, maxlength: 160 })),
+        h("label", null, "Veículo", h("span", { class: "hint" }, "Portal, rádio, revista ou banda."), h("input", { name: "outlet", maxlength: 160 })),
+        h("label", null, "Tipo", h("select", { name: "type" }, Object.entries(PRESS_TYPE).map(([v, l]) => h("option", { value: v, selected: v === "portal" }, l)))),
+        h("label", null, "E-mail", h("input", { name: "email", type: "email", maxlength: 255 })),
+        h("label", null, "WhatsApp", h("span", { class: "hint" }, "Com DDD, ex.: 31 99999-0000."), h("input", { name: "whatsapp", maxlength: 30 })),
+        h("label", null, "Usuário no X", h("input", { name: "x_handle", maxlength: 60 })),
+      ),
+      h("label", null, "Gancho", h("span", { class: "hint" }, "Por que o assunto interessa a esse contato. A IA usa isso para personalizar o e-mail."), h("input", { name: "hook", maxlength: 500 })),
+    ),
+    addErrors,
+    h("div", null, h("button", { type: "submit" }, "Cadastrar contato")),
+  );
+
+  const csvInput = h("textarea", { name: "csv", rows: 6, placeholder: "nome,veiculo,tipo,email,whatsapp,x_usuario,gancho\nAna,Roque Reverso,jornalista,ana@exemplo.com,,,Cobre rock clássico" });
+  const importForm = h(
+    "form",
+    {
+      class: "form-body",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const items = parseCsv(csvInput.value);
+        if (!items.length) return toast("Não achei contatos. Confira se a primeira linha tem os nomes das colunas.", "error");
+        await withBusy(e.submitter, async () => {
+          const res = await api(acc("/press/contacts"), { method: "POST", body: { contacts: items.slice(0, 1000) } });
+          toast(`${res.created} importados${res.skipped ? `, ${res.skipped} já estavam na lista` : ""}`);
+          route();
+        });
+      },
+    },
+    h(
+      "label",
+      null,
+      "Cole aqui o CSV",
+      h("span", { class: "hint" }, "No Google Planilhas: Arquivo → Fazer download → CSV, abra o arquivo e cole o conteúdo. A primeira linha precisa ter os nomes das colunas (nome, veiculo, tipo, email, whatsapp, x_usuario, gancho)."),
+      csvInput,
+    ),
+    h(
+      "div",
+      null,
+      h("input", {
+        type: "file",
+        accept: ".csv,text/csv",
+        "aria-label": "Escolher arquivo CSV",
+        onchange: async (e) => { const f = e.currentTarget.files?.[0]; if (f) csvInput.value = await f.text(); },
+      }),
+    ),
+    h("div", null, h("button", { type: "submit" }, "Importar contatos")),
+  );
+
+  main.replaceChildren(
+    pageHead(
+      "Imprensa",
+      "Contatos que vão receber o release. O agente do n8n pega os pendentes, escreve o e-mail personalizado e marca aqui o que fez.",
+      filterSelect,
+      h("button", { type: "button", class: "secondary", onclick: () => route() }, "Atualizar"),
+    ),
+    counters,
+    table,
+    h("details", { class: "form", open: !total }, h("summary", null, "Cadastrar contato"), addForm),
+    h("details", { class: "form" }, h("summary", null, "Importar planilha (CSV)"), importForm),
   );
 }
 
