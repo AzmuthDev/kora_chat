@@ -70,3 +70,40 @@ describe("contatos de imprensa", () => {
     expect((await env.app.inject({ url: `${base()}/contacts`, headers: auth() })).json()).toHaveLength(0);
   });
 });
+
+describe("mensagem da campanha", () => {
+  const settings = {
+    nome_portal: "Portal Rush Brasil",
+    site: "https://portalrushbrasil.com.br",
+    remetente: "Tanios",
+    assinatura: "Tanios\nPortal Rush Brasil",
+    assunto_padrao: "Fã-clube do Rush lança experiência em 3D",
+    release: "O portal está no ar há 16 anos.",
+    modo: "rascunho",
+    inicio_envios: "2027-01-05",
+    limite_inicial: 30,
+    aumento_semanal: 20,
+    limite_maximo: 150,
+    lote_sem_email: 30,
+    espera_segundos: 90,
+    modelo: "claude-haiku-5.5",
+  };
+
+  it("começa com os valores padrão e guarda o que foi salvo", async () => {
+    const first = (await env.app.inject({ url: `${base()}/settings`, headers: auth() })).json();
+    expect(first).toMatchObject({ modo: "rascunho", limite_inicial: 30, release: "", updated_at: null });
+
+    const put = await env.app.inject({ method: "PUT", url: `${base()}/settings`, headers: auth(), payload: settings });
+    expect(put.statusCode, put.body).toBe(200);
+    const again = (await env.app.inject({ url: `${base()}/settings`, headers: auth() })).json();
+    expect(again).toMatchObject(settings);
+    expect(again.updated_at).toBeTruthy();
+  });
+
+  it("recusa data, site e espera inválidos", async () => {
+    for (const bad of [{ inicio_envios: "05/01/2027" }, { site: "portal" }, { espera_segundos: 1 }]) {
+      const res = await env.app.inject({ method: "PUT", url: `${base()}/settings`, headers: auth(), payload: { ...settings, ...bad } });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+});

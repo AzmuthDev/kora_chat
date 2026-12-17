@@ -4,6 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Queryable } from "../db/index.js";
+import { parseJson } from "../db/json.js";
 
 export const PRESS_TYPES = ["jornalista", "portal", "radio", "revista", "podcast", "banda", "outro"] as const;
 export const PRESS_STATUSES = ["pendente", "rascunho", "enviado", "links_prontos", "respondeu", "descartado", "erro"] as const;
@@ -133,4 +134,59 @@ export async function updatePressContact(q: Queryable, accountId: string, id: st
 export async function deletePressContact(q: Queryable, accountId: string, id: string): Promise<boolean> {
   const res = await q.query("DELETE FROM press_contacts WHERE account_id = $1 AND id = $2", [accountId, id]);
   return (res.affectedRows) > 0;
+}
+
+// ---------------------------------------------------------------- mensagem e ritmo da campanha
+
+export type PressSettings = {
+  nome_portal: string;
+  site: string;
+  remetente: string;
+  assinatura: string;
+  assunto_padrao: string;
+  release: string;
+  modo: "rascunho" | "enviar";
+  inicio_envios: string;
+  limite_inicial: number;
+  aumento_semanal: number;
+  limite_maximo: number;
+  lote_sem_email: number;
+  espera_segundos: number;
+  modelo: string;
+};
+
+/** Valores de quem ainda não configurou nada: modo rascunho e aquecimento lento, para não cair no spam. */
+export const DEFAULT_PRESS_SETTINGS: PressSettings = {
+  nome_portal: "",
+  site: "",
+  remetente: "",
+  assinatura: "",
+  assunto_padrao: "",
+  release: "",
+  modo: "rascunho",
+  inicio_envios: "",
+  limite_inicial: 30,
+  aumento_semanal: 20,
+  limite_maximo: 150,
+  lote_sem_email: 30,
+  espera_segundos: 90,
+  modelo: "claude-haiku-5.5",
+};
+
+export async function getPressSettings(q: Queryable, accountId: string): Promise<PressSettings & { updated_at: string | null }> {
+  const { rows } = await q.query<{ settings: unknown; updated_at: string }>(
+    "SELECT settings, updated_at FROM press_settings WHERE account_id = $1",
+    [accountId],
+  );
+  const saved = rows[0] ? (parseJson<Partial<PressSettings>>(rows[0].settings) ?? {}) : {};
+  return { ...DEFAULT_PRESS_SETTINGS, ...saved, updated_at: rows[0]?.updated_at ?? null };
+}
+
+export async function savePressSettings(q: Queryable, accountId: string, settings: PressSettings) {
+  await q.query(
+    `INSERT INTO press_settings (account_id, settings) VALUES ($1, $2)
+     ON DUPLICATE KEY UPDATE settings = VALUES(settings)`,
+    [accountId, JSON.stringify(settings)],
+  );
+  return getPressSettings(q, accountId);
 }

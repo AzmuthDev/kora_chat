@@ -1697,9 +1697,10 @@ function parseCsv(text) {
 
 async function renderPress(main) {
   const filter = sessionStorage.getItem("imprensa.filtro") ?? "";
-  const [contacts, summary] = await Promise.all([
+  const [contacts, summary, settings] = await Promise.all([
     api(acc(`/press/contacts${filter ? `?status=${filter}` : ""}`)),
     api(acc("/press/summary")),
+    api(acc("/press/settings")),
   ]);
 
   async function setStatus(select, c) {
@@ -1878,8 +1879,112 @@ async function renderPress(main) {
     ),
     counters,
     table,
+    pressSettingsSection(settings),
     h("details", { class: "form", open: !total }, h("summary", null, "Cadastrar contato"), addForm),
     h("details", { class: "form" }, h("summary", null, "Importar planilha (CSV)"), importForm),
+  );
+}
+
+/** Mensagem da campanha e ritmo de envio. O agente do n8n lê isto antes de cada execução. */
+function pressSettingsSection(settings) {
+  const configured = Boolean(settings.release && settings.nome_portal);
+  const errors = h("p", { class: "form-errors", role: "alert" });
+  const preview = h("pre", { class: "press-preview" });
+  const text = (name, label, hint, attrs = {}) =>
+    h("label", null, label, hint ? h("span", { class: "hint" }, hint) : null, h("input", { name, value: settings[name] ?? "", ...attrs }));
+  const area = (name, label, hint, rows) =>
+    h("label", null, label, hint ? h("span", { class: "hint" }, hint) : null, h("textarea", { name, rows, oninput: () => updatePreview() }, settings[name] ?? ""));
+  const num = (name, label, hint, min, max) => text(name, label, hint, { type: "number", min, max, required: true });
+
+  const form = h(
+    "form",
+    {
+      class: "form-body",
+      oninput: () => updatePreview(),
+      onsubmit: async (e) => {
+        e.preventDefault();
+        errors.textContent = "";
+        const body = Object.fromEntries(new FormData(form));
+        await withBusy(e.submitter, async () => {
+          try {
+            await api(acc("/press/settings"), { method: "PUT", body });
+          } catch (err) {
+            errors.textContent = err.message;
+            return;
+          }
+          toast("Mensagem e envio salvos. O agente usa na próxima execução.");
+          route();
+        });
+      },
+    },
+    h(
+      "fieldset",
+      null,
+      h("legend", null, "Mensagem"),
+      h(
+        "div",
+        { class: "grid-2" },
+        text("nome_portal", "Nome do portal", null, { maxlength: 120 }),
+        text("site", "Link do portal", "Começando com https://", { type: "url", maxlength: 300 }),
+        text("remetente", "Quem assina", "Nome que aparece como remetente.", { maxlength: 120 }),
+        text("assunto_padrao", "Assunto padrão", "Usado quando a IA não responder. Normalmente ela escreve um assunto para cada contato.", { maxlength: 200 }),
+      ),
+      area("release", "Release", "O texto principal do e-mail. A IA escreve uma abertura para cada contato e coloca este texto logo depois.", 9),
+      area("assinatura", "Assinatura", "Vai no fim do e-mail. Deixe a frase de descadastro para não cair no spam.", 4),
+    ),
+    h(
+      "fieldset",
+      null,
+      h("legend", null, "Envio"),
+      h(
+        "div",
+        { class: "grid-2" },
+        h(
+          "label",
+          null,
+          "Modo",
+          h("span", { class: "hint" }, "Rascunho cria os e-mails no Gmail para você revisar e enviar. Enviar manda direto."),
+          h("select", { name: "modo" }, h("option", { value: "rascunho", selected: settings.modo !== "enviar" }, "Rascunho (revisar antes)"), h("option", { value: "enviar", selected: settings.modo === "enviar" }, "Enviar direto")),
+        ),
+        h(
+          "label",
+          null,
+          "Modelo de IA",
+          h("span", { class: "hint" }, "Pelo Asimov Prisma. O Haiku é mais rápido e gasta menos da assinatura."),
+          h("select", { name: "modelo" }, h("option", { value: "claude-haiku-5.5", selected: settings.modelo !== "claude-sonnet-5.5" }, "Claude Haiku 5.5"), h("option", { value: "claude-sonnet-5.5", selected: settings.modelo === "claude-sonnet-5.5" }, "Claude Sonnet 5.5")),
+        ),
+        text("inicio_envios", "Primeiro dia de envio", "O limite diário sobe a cada semana contando desta data.", { type: "date" }),
+        num("limite_inicial", "E-mails por dia na 1ª semana", null, 0, 2000),
+        num("aumento_semanal", "Aumento por semana", "Quantos e-mails a mais por dia a cada semana.", 0, 500),
+        num("limite_maximo", "Teto de e-mails por dia", "Gmail gratuito aceita até uns 500 por dia.", 0, 2000),
+        num("lote_sem_email", "Contatos sem e-mail por execução", "Quem só tem WhatsApp ou X: o agente prepara a mensagem para você enviar à mão.", 0, 500),
+        num("espera_segundos", "Pausa entre contatos (segundos)", "Pausas maiores parecem envio humano e ajudam a não cair no spam.", 10, 3600),
+      ),
+    ),
+    h("h3", null, "Prévia do e-mail"),
+    h("p", { class: "muted small" }, "Exemplo para um portal. A abertura em [colchetes] a IA escreve para cada contato."),
+    preview,
+    errors,
+    h("div", null, h("button", { type: "submit" }, "Salvar mensagem e envio")),
+  );
+
+  function updatePreview() {
+    const d = Object.fromEntries(new FormData(form));
+    const paragraphs = [
+      "Olá, equipe Portal Exemplo!",
+      "[Abertura escrita pela IA: por que o assunto interessa a esse veículo.]",
+      d.release?.trim() || "(release vazio)",
+      d.assinatura?.trim() || "(assinatura vazia)",
+    ];
+    preview.textContent = `Assunto: ${d.assunto_padrao?.trim() || "(a IA escreve um para cada contato)"}\n\n${paragraphs.join("\n\n")}`;
+  }
+  updatePreview();
+
+  return h(
+    "details",
+    { class: "form", open: !configured },
+    h("summary", null, configured ? "Mensagem e envio" : "Mensagem e envio (falta configurar)"),
+    form,
   );
 }
 

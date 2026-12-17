@@ -9,7 +9,9 @@ import {
   listPressContacts,
   PRESS_STATUSES,
   PRESS_TYPES,
+  getPressSettings,
   pressSummary,
+  savePressSettings,
   updatePressContact,
 } from "../store/press.js";
 
@@ -42,6 +44,23 @@ const patch = contact
   })
   .strict();
 
+const settings = z.object({
+  nome_portal: z.string().trim().max(120),
+  site: z.union([z.string().trim().url().max(300), z.literal("")]),
+  remetente: z.string().trim().max(120),
+  assinatura: z.string().max(1000),
+  assunto_padrao: z.string().trim().max(200),
+  release: z.string().max(8000),
+  modo: z.enum(["rascunho", "enviar"]),
+  inicio_envios: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use aaaa-mm-dd"), z.literal("")]),
+  limite_inicial: z.coerce.number().int().min(0).max(2000),
+  aumento_semanal: z.coerce.number().int().min(0).max(500),
+  limite_maximo: z.coerce.number().int().min(0).max(2000),
+  lote_sem_email: z.coerce.number().int().min(0).max(500),
+  espera_segundos: z.coerce.number().int().min(10).max(3600),
+  modelo: z.enum(["claude-haiku-5.5", "claude-sonnet-5.5"]),
+});
+
 /** Contatos de imprensa de uma empresa. Registrado dentro de /api, que já checou o acesso. */
 export function registerPressRoutes(api: FastifyInstance, deps: AppDeps): void {
   /** ?status=pendente&limit=30&com_email=1 é o que o agente do n8n usa para pegar o próximo lote. */
@@ -55,6 +74,18 @@ export function registerPressRoutes(api: FastifyInstance, deps: AppDeps): void {
       })
       .parse(req.query);
     return listPressContacts(deps.db, accountId, { status: query.status, limit: query.limit, withEmail: query.com_email === "1" });
+  });
+
+  /** Mensagem e ritmo da campanha. O agente do n8n lê isto no começo de cada execução. */
+  api.get("/api/accounts/:accountId/press/settings", async (req) => {
+    const { accountId } = params.parse(req.params);
+    return getPressSettings(deps.db, accountId);
+  });
+
+  api.put("/api/accounts/:accountId/press/settings", async (req) => {
+    const { accountId } = params.parse(req.params);
+    const body = settings.parse(req.body);
+    return savePressSettings(deps.db, accountId, body);
   });
 
   api.get("/api/accounts/:accountId/press/summary", async (req) => {
