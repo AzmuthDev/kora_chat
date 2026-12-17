@@ -1877,9 +1877,9 @@ async function renderPress(main) {
       filterSelect,
       h("button", { type: "button", class: "secondary", onclick: () => route() }, "Atualizar"),
     ),
+    pressSettingsSection(settings),
     counters,
     table,
-    pressSettingsSection(settings),
     h("details", { class: "form", open: !total }, h("summary", null, "Cadastrar contato"), addForm),
     h("details", { class: "form" }, h("summary", null, "Importar planilha (CSV)"), importForm),
   );
