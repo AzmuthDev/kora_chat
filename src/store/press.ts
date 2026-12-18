@@ -28,13 +28,14 @@ export type PressContactInput = {
 export type PressContactPatch = Partial<PressContactInput> & {
   status?: PressStatus;
   subject?: string | null;
+  body?: string | null;
   short_message?: string | null;
   last_error?: string | null;
   sent_at?: string | null;
 };
 
 const COLUMNS = `id, name, outlet, type, email, whatsapp, x_handle, hook, source_url, notes, status,
-  subject, short_message, last_error, sent_at, created_at, updated_at`;
+  subject, body, short_message, last_error, sent_at, created_at, updated_at`;
 
 const blank = (v: string | null | undefined) => (v == null || v.trim() === "" ? null : v.trim());
 
@@ -51,13 +52,17 @@ function normalize<T extends Partial<PressContactInput>>(c: T): T {
 export async function listPressContacts(
   q: Queryable,
   accountId: string,
-  opts: { status?: PressStatus; limit?: number; withEmail?: boolean } = {},
+  opts: { status?: PressStatus | PressStatus[]; limit?: number; withEmail?: boolean } = {},
 ) {
   const where = ["account_id = $1"];
   const params: unknown[] = [accountId];
-  if (opts.status) {
-    params.push(opts.status);
-    where.push(`status = $${params.length}`);
+  const statuses = opts.status === undefined ? [] : Array.isArray(opts.status) ? opts.status : [opts.status];
+  if (statuses.length) {
+    const marks = statuses.map((s) => {
+      params.push(s);
+      return `$${params.length}`;
+    });
+    where.push(`status IN (${marks.join(", ")})`);
   }
   if (opts.withEmail) where.push("email IS NOT NULL");
   const limit = Math.min(Math.max(opts.limit ?? 500, 1), 1000);
@@ -78,7 +83,8 @@ export async function pressSummary(q: Queryable, accountId: string): Promise<Rec
   for (const r of rows) counts[r.status] = Number(r.n);
   // Enviados hoje (fuso do servidor): base do limite diário do agente.
   const today = await q.query<{ n: number | string }>(
-    "SELECT COUNT(*) AS n FROM press_contacts WHERE account_id = $1 AND sent_at >= CURDATE()",
+    // Só e-mails que de fato saíram contam para o limite diário (rascunhos e mensagens de WhatsApp/X, não).
+    "SELECT COUNT(*) AS n FROM press_contacts WHERE account_id = $1 AND status = 'enviado' AND sent_at >= CURDATE()",
     [accountId],
   );
   counts.enviados_hoje = Number(today.rows[0]?.n ?? 0);
@@ -142,6 +148,7 @@ export type PressSettings = {
   nome_portal: string;
   site: string;
   remetente: string;
+  email_remetente: string;
   assinatura: string;
   assunto_padrao: string;
   release: string;
@@ -160,6 +167,7 @@ export const DEFAULT_PRESS_SETTINGS: PressSettings = {
   nome_portal: "",
   site: "",
   remetente: "",
+  email_remetente: "",
   assinatura: "",
   assunto_padrao: "",
   release: "",

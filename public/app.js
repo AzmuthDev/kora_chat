@@ -1650,7 +1650,7 @@ async function renderContacts(main) {
 
 const PRESS_STATUS = {
   pendente: ["Pendente", ""],
-  rascunho: ["Rascunho criado", "test"],
+  rascunho: ["E-mail pronto (revisar)", "test"],
   enviado: ["Enviado", "ok"],
   links_prontos: ["Links prontos", "test"],
   respondeu: ["Respondeu", "ok"],
@@ -1768,7 +1768,7 @@ async function renderPress(main) {
                   "td",
                   { class: "content" },
                   c.hook ?? h("span", { class: "muted" }, "—"),
-                  c.subject ? h("div", { class: "muted small" }, `Assunto: ${c.subject}`) : null,
+                  c.body ? pressEmailEditor(c) : c.subject ? h("div", { class: "muted small" }, `Assunto: ${c.subject}`) : null,
                   c.last_error ? h("div", { class: "error-text small" }, c.last_error) : null,
                 ),
                 h(
@@ -1885,6 +1885,27 @@ async function renderPress(main) {
   );
 }
 
+/** Assunto e texto do e-mail de um contato, para ler e corrigir antes do envio. */
+function pressEmailEditor(c) {
+  const subject = h("input", { value: c.subject ?? "", maxlength: 200, "aria-label": `Assunto do e-mail para ${c.name}` });
+  const body = h("textarea", { rows: 12, maxlength: 10000, "aria-label": `Texto do e-mail para ${c.name}` }, c.body ?? "");
+  const save = h("button", { type: "button" }, "Salvar texto");
+  save.addEventListener("click", () =>
+    withBusy(save, async () => {
+      await api(acc(`/press/contacts/${c.id}`), { method: "PATCH", body: { subject: subject.value, body: body.value } });
+      toast(`E-mail de ${c.name} salvo.`);
+    }),
+  );
+  return h(
+    "details",
+    { class: "press-email" },
+    h("summary", null, "Ver e-mail"),
+    h("label", null, "Assunto", subject),
+    h("label", null, "Texto", body),
+    h("div", null, save),
+  );
+}
+
 /** Mensagem da campanha e ritmo de envio. O agente do n8n lê isto antes de cada execução. */
 function pressSettingsSection(settings) {
   const configured = Boolean(settings.release && settings.nome_portal);
@@ -1927,6 +1948,7 @@ function pressSettingsSection(settings) {
         text("nome_portal", "Nome do portal", null, { maxlength: 120 }),
         text("site", "Link do portal", "Começando com https://", { type: "url", maxlength: 300 }),
         text("remetente", "Quem assina", "Nome que aparece como remetente.", { maxlength: 120 }),
+        text("email_remetente", "E-mail do portal", "De onde os e-mails saem (o mesmo conectado no n8n).", { type: "email", maxlength: 200 }),
         text("assunto_padrao", "Assunto padrão", "Usado quando a IA não responder. Normalmente ela escreve um assunto para cada contato.", { maxlength: 200 }),
       ),
       area("release", "Release", "O texto principal do e-mail. A IA escreve uma abertura para cada contato e coloca este texto logo depois.", 9),
@@ -1943,7 +1965,7 @@ function pressSettingsSection(settings) {
           "label",
           null,
           "Modo",
-          h("span", { class: "hint" }, "Rascunho cria os e-mails no Gmail para você revisar e enviar. Enviar manda direto."),
+          h("span", { class: "hint" }, "Rascunho deixa cada e-mail pronto aqui na lista para você ler e corrigir. Enviar manda pelo e-mail do portal, começando pelos já revisados."),
           h("select", { name: "modo" }, h("option", { value: "rascunho", selected: settings.modo !== "enviar" }, "Rascunho (revisar antes)"), h("option", { value: "enviar", selected: settings.modo === "enviar" }, "Enviar direto")),
         ),
         h(

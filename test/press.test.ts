@@ -49,7 +49,32 @@ describe("contatos de imprensa", () => {
     expect(upd.json().sent_at).toBeTruthy();
 
     const summary = (await env.app.inject({ url: `${base()}/summary`, headers: auth() })).json();
-    expect(summary).toMatchObject({ pendente: 2, rascunho: 1, enviados_hoje: 1 });
+    // Rascunho não conta no limite diário: só e-mail que saiu.
+    expect(summary).toMatchObject({ pendente: 2, rascunho: 1, enviados_hoje: 0 });
+  });
+
+  it("guarda o texto do e-mail para revisar e o modo enviar pega rascunhos e pendentes", async () => {
+    await create({ contacts: [{ name: "A", email: "a@x.com" }, { name: "B", email: "b@x.com" }, { name: "C", email: "c@x.com" }] });
+    const all = (await env.app.inject({ url: `${base()}/contacts`, headers: auth() })).json();
+    const a = all.find((c: { name: string }) => c.name === "A");
+    const b = all.find((c: { name: string }) => c.name === "B");
+
+    const draft = await env.app.inject({
+      method: "PATCH",
+      url: `${base()}/contacts/${a.id}`,
+      headers: auth(),
+      payload: { status: "rascunho", subject: "Assunto", body: "Olá, equipe A!\n\nTexto do release." },
+    });
+    expect(draft.json()).toMatchObject({ status: "rascunho", body: "Olá, equipe A!\n\nTexto do release." });
+    await env.app.inject({ method: "PATCH", url: `${base()}/contacts/${b.id}`, headers: auth(), payload: { status: "descartado" } });
+
+    const lote = (await env.app.inject({ url: `${base()}/contacts?status=rascunho,pendente`, headers: auth() })).json();
+    expect(lote.map((c: { name: string }) => c.name).sort()).toEqual(["A", "C"]);
+    expect((await env.app.inject({ url: `${base()}/contacts?status=rascunho,voando`, headers: auth() })).statusCode).toBe(400);
+
+    await env.app.inject({ method: "PATCH", url: `${base()}/contacts/${a.id}`, headers: auth(), payload: { status: "enviado" } });
+    const summary = (await env.app.inject({ url: `${base()}/summary`, headers: auth() })).json();
+    expect(summary).toMatchObject({ enviado: 1, enviados_hoje: 1 });
   });
 
   it("recusa status inválido, e-mail duplicado na edição e campo desconhecido", async () => {
@@ -76,6 +101,7 @@ describe("mensagem da campanha", () => {
     nome_portal: "Portal Rush Brasil",
     site: "https://portalrushbrasil.com.br",
     remetente: "Tanios",
+    email_remetente: "yyz@portal.exemplo",
     assinatura: "Tanios\nPortal Rush Brasil",
     assunto_padrao: "Fã-clube do Rush lança experiência em 3D",
     release: "O portal está no ar há 16 anos.",
@@ -101,7 +127,7 @@ describe("mensagem da campanha", () => {
   });
 
   it("recusa data, site e espera inválidos", async () => {
-    for (const bad of [{ inicio_envios: "05/01/2027" }, { site: "portal" }, { espera_segundos: 1 }]) {
+    for (const bad of [{ inicio_envios: "05/01/2027" }, { site: "portal" }, { espera_segundos: 1 }, { email_remetente: "yyz" }]) {
       const res = await env.app.inject({ method: "PUT", url: `${base()}/settings`, headers: auth(), payload: { ...settings, ...bad } });
       expect(res.statusCode).toBe(400);
     }

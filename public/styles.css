@@ -1518,3 +1518,25 @@ dialog.media-dialog:not([open]) {
   max-height: 360px;
   overflow: auto;
 }
+
+.press-email {
+  margin-top: 6px;
+}
+.press-email summary {
+  cursor: pointer;
+  color: var(--cobalt);
+  font-size: var(--step--1);
+}
+.press-email label {
+  display: block;
+  margin-top: 8px;
+  font-size: var(--step--1);
+}
+.press-email input,
+.press-email textarea {
+  display: block;
+  width: 100%;
+  min-width: 22rem;
+  margin-top: 4px;
+  font: inherit;
+}

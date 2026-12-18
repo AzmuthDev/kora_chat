@@ -38,6 +38,7 @@ const patch = contact
     type: z.enum(PRESS_TYPES).optional(),
     status: z.enum(PRESS_STATUSES).optional(),
     subject: text(200),
+    body: text(10000),
     short_message: text(600),
     last_error: text(500),
     sent_at: z.string().datetime({ offset: true }).nullish(),
@@ -48,6 +49,7 @@ const settings = z.object({
   nome_portal: z.string().trim().max(120),
   site: z.union([z.string().trim().url().max(300), z.literal("")]),
   remetente: z.string().trim().max(120),
+  email_remetente: z.union([z.string().trim().email().max(200), z.literal("")]).default(""),
   assinatura: z.string().max(1000),
   assunto_padrao: z.string().trim().max(200),
   release: z.string().max(8000),
@@ -63,12 +65,17 @@ const settings = z.object({
 
 /** Contatos de imprensa de uma empresa. Registrado dentro de /api, que já checou o acesso. */
 export function registerPressRoutes(api: FastifyInstance, deps: AppDeps): void {
-  /** ?status=pendente&limit=30&com_email=1 é o que o agente do n8n usa para pegar o próximo lote. */
+  /** ?status=pendente&limit=30&com_email=1 é o que o agente do n8n usa para pegar o próximo lote.
+   *  status aceita vários separados por vírgula (ex.: rascunho,pendente no modo enviar). */
   api.get("/api/accounts/:accountId/press/contacts", async (req) => {
     const { accountId } = params.parse(req.params);
     const query = z
       .object({
-        status: z.enum(PRESS_STATUSES).optional(),
+        status: z
+          .string()
+          .transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean))
+          .pipe(z.array(z.enum(PRESS_STATUSES)))
+          .optional(),
         limit: z.coerce.number().int().min(1).max(1000).optional(),
         com_email: z.enum(["0", "1"]).optional(),
       })
