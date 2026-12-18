@@ -1725,7 +1725,8 @@ async function renderPress(main) {
     { class: "block press-summary" },
     h("span", null, h("strong", null, String(total)), " contatos"),
     h("span", null, h("strong", null, String(summary.pendente)), " pendentes"),
-    h("span", null, h("strong", null, String(summary.rascunho + summary.enviado + summary.links_prontos)), " já receberam"),
+    h("span", null, h("strong", null, String(summary.rascunho)), " e-mails para revisar"),
+    h("span", null, h("strong", null, String(summary.enviado + summary.respondeu)), " já receberam"),
     h("span", null, h("strong", null, String(summary.respondeu)), " responderam"),
     h("span", null, h("strong", null, String(summary.enviados_hoje)), " hoje"),
   );
@@ -1978,7 +1979,7 @@ function pressSettingsSection(settings) {
         text("inicio_envios", "Primeiro dia de envio", "O limite diário sobe a cada semana contando desta data.", { type: "date" }),
         num("limite_inicial", "E-mails por dia na 1ª semana", null, 0, 2000),
         num("aumento_semanal", "Aumento por semana", "Quantos e-mails a mais por dia a cada semana.", 0, 500),
-        num("limite_maximo", "Teto de e-mails por dia", "Gmail gratuito aceita até uns 500 por dia.", 0, 2000),
+        num("limite_maximo", "Teto de e-mails por dia", "Confira com a Hostinger o limite diário do plano do e-mail do portal.", 0, 2000),
         num("lote_sem_email", "Contatos sem e-mail por execução", "Quem só tem WhatsApp ou X: o agente prepara a mensagem para você enviar à mão.", 0, 500),
         num("espera_segundos", "Pausa entre contatos (segundos)", "Pausas maiores parecem envio humano e ajudam a não cair no spam.", 10, 3600),
       ),

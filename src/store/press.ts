@@ -11,7 +11,9 @@ export const PRESS_STATUSES = ["pendente", "rascunho", "enviado", "links_prontos
 export type PressStatus = (typeof PRESS_STATUSES)[number];
 
 /** Status que contam como "o release saiu": gravam sent_at quando ninguém informou a data. */
-const SENT_STATUSES: readonly PressStatus[] = ["rascunho", "enviado", "links_prontos"];
+const SENT_STATUSES: readonly PressStatus[] = ["enviado"];
+/** Status em que nada saiu ainda: apagam sent_at quando ninguém informou a data. */
+const UNSENT_STATUSES: readonly PressStatus[] = ["pendente", "rascunho"];
 
 export type PressContactInput = {
   name: string;
@@ -123,7 +125,7 @@ export class DuplicateEmailError extends Error {}
 export async function updatePressContact(q: Queryable, accountId: string, id: string, patch: PressContactPatch) {
   const p = normalize(patch);
   if (p.status && SENT_STATUSES.includes(p.status) && p.sent_at === undefined) p.sent_at = new Date().toISOString();
-  if (p.status === "pendente" && p.sent_at === undefined) p.sent_at = null;
+  if (p.status && UNSENT_STATUSES.includes(p.status) && p.sent_at === undefined) p.sent_at = null;
   const fields = Object.entries(p).filter(([, v]) => v !== undefined);
   if (!fields.length) return getPressContact(q, accountId, id);
   const sets = fields.map(([k], i) => `${k} = $${i + 3}`);

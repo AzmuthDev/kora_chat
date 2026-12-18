@@ -46,7 +46,12 @@ describe("contatos de imprensa", () => {
     });
     expect(upd.statusCode, upd.body).toBe(200);
     expect(upd.json()).toMatchObject({ status: "rascunho", subject: "Fã-clube do Rush lança portal", type: "revista" });
-    expect(upd.json().sent_at).toBeTruthy();
+    // Rascunho ainda não saiu: não tem data de envio.
+    expect(upd.json().sent_at).toBeNull();
+
+    const sent = await env.app.inject({ method: "PATCH", url: `${base()}/contacts/${pend[0].id}`, headers: auth(), payload: { status: "enviado" } });
+    expect(sent.json().sent_at).toBeTruthy();
+    await env.app.inject({ method: "PATCH", url: `${base()}/contacts/${pend[0].id}`, headers: auth(), payload: { status: "rascunho" } });
 
     const summary = (await env.app.inject({ url: `${base()}/summary`, headers: auth() })).json();
     // Rascunho não conta no limite diário: só e-mail que saiu.
