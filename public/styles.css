@@ -1545,3 +1545,6 @@ dialog.media-dialog:not([open]) {
 .press-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .press-run > div:first-child { flex: 1 1 28rem; }
 .press-run .form-errors, .press-run .muted { flex-basis: 100%; margin: 0; }
+.press-days { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 0.75rem; }
+.press-days > span { flex-basis: 100%; font-weight: 600; }
+.press-days label { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 400; }

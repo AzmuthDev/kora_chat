@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { auth, setup, type TestEnv } from "./helpers.js";
-import { claimPressRun, scheduledRunToday } from "../src/store/press.js";
+import { claimPressRun, scheduledRunToday, weekdayInBrasilia } from "../src/store/press.js";
 
 let env: TestEnv;
 beforeEach(async () => {
@@ -121,6 +121,7 @@ describe("mensagem da campanha", () => {
     modelo: "claude-haiku-5.5",
     envio_automatico: true,
     horario_envio: "09:30",
+    dias_envio: [1, 3, 5],
   };
 
   it("começa com os valores padrão e guarda o que foi salvo", async () => {
@@ -135,7 +136,7 @@ describe("mensagem da campanha", () => {
   });
 
   it("recusa data, site e espera inválidos", async () => {
-    for (const bad of [{ inicio_envios: "05/01/2027" }, { site: "portal" }, { espera_segundos: 1 }, { email_remetente: "yyz" }, { horario_envio: "25:00" }]) {
+    for (const bad of [{ inicio_envios: "05/01/2027" }, { site: "portal" }, { espera_segundos: 1 }, { email_remetente: "yyz" }, { horario_envio: "25:00" }, { dias_envio: [7] }]) {
       const res = await env.app.inject({ method: "PUT", url: `${base()}/settings`, headers: auth(), payload: { ...settings, ...bad } });
       expect(res.statusCode).toBe(400);
     }
@@ -177,13 +178,20 @@ describe("quando o agente roda", () => {
       method: "PUT",
       url: `${base()}/settings`,
       headers: auth(),
-      payload: { nome_portal: "P", site: "", remetente: "", assinatura: "", assunto_padrao: "", release: "R", modo: "rascunho", inicio_envios: "", limite_inicial: 45, aumento_semanal: 20, limite_maximo: 150, lote_sem_email: 30, espera_segundos: 90, modelo: "claude-haiku-5.5", envio_automatico: "true", horario_envio: "09:00" },
+      payload: { nome_portal: "P", site: "", remetente: "", assinatura: "", assunto_padrao: "", release: "R", modo: "rascunho", inicio_envios: "", limite_inicial: 45, aumento_semanal: 20, limite_maximo: 150, lote_sem_email: 30, espera_segundos: 90, modelo: "claude-haiku-5.5", envio_automatico: "true", horario_envio: "09:00", dias_envio: [2, 3] },
     });
     const at = (iso: string) => env.db.tx((q) => claimPressRun(q, env.accountId, new Date(iso)));
     expect(await at("2027-01-05T11:55:00Z")).toMatchObject({ executar: false }); // 08:55
     expect(await at("2027-01-05T12:05:00Z")).toMatchObject({ executar: true, motivo: "horário automático (09:00)" });
     await env.app.inject({ method: "POST", url: `${base()}/run/finish`, headers: auth(), payload: {} });
     expect(await at("2027-01-05T15:00:00Z")).toMatchObject({ executar: false }); // mesmo dia
-    expect(await at("2027-01-06T12:01:00Z")).toMatchObject({ executar: true }); // dia seguinte
+    expect(await at("2027-01-06T12:01:00Z")).toMatchObject({ executar: true }); // quarta, dia seguinte
+    await env.app.inject({ method: "POST", url: `${base()}/run/finish`, headers: auth(), payload: {} });
+    expect(await at("2027-01-07T12:01:00Z")).toMatchObject({ executar: false }); // quinta não está marcada
+  });
+
+  it("dia da semana conta em Brasília", () => {
+    expect(weekdayInBrasilia(new Date("2027-01-05T12:00:00Z"))).toBe(2); // terça
+    expect(weekdayInBrasilia(new Date("2027-01-06T02:00:00Z"))).toBe(2); // 23h de terça em Brasília
   });
 });

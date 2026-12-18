@@ -166,6 +166,8 @@ export type PressSettings = {
   envio_automatico: boolean;
   /** "HH:MM", horário de Brasília. */
   horario_envio: string;
+  /** Dias da semana em que roda sozinho: 0 = domingo ... 6 = sábado. */
+  dias_envio: number[];
 };
 
 /** Valores de quem ainda não configurou nada: modo rascunho e aquecimento lento, para não cair no spam. */
@@ -187,6 +189,7 @@ export const DEFAULT_PRESS_SETTINGS: PressSettings = {
   modelo: "claude-haiku-5.5",
   envio_automatico: false,
   horario_envio: "09:00",
+  dias_envio: [1, 2, 3, 4, 5],
 };
 
 /** Quando o agente rodou e se tem alguma execução pedida ou em andamento. */
@@ -236,6 +239,11 @@ export async function getPressSettings(q: Queryable, accountId: string): Promise
   return { ...DEFAULT_PRESS_SETTINGS, ...saved, ...runState(rows[0]), updated_at: rows[0]?.updated_at ?? null };
 }
 
+/** Dia da semana em Brasília (0 = domingo). */
+export function weekdayInBrasilia(now = new Date()): number {
+  return new Date(now.getTime() - 3 * 60 * 60 * 1000).getUTCDay();
+}
+
 /** Horário de hoje (em Brasília) em que a execução automática deve começar. */
 export function scheduledRunToday(horario: string, now = new Date()): Date | null {
   if (!/^\d{2}:\d{2}$/.test(horario)) return null;
@@ -273,7 +281,7 @@ export async function claimPressRun(q: Queryable, accountId: string, now = new D
   const requested = row?.run_requested_at ? new Date(row.run_requested_at) : null;
   let motivo = "";
   if (requested && (!lastStart || requested > lastStart)) motivo = "pedido no painel";
-  else if (cfg.envio_automatico) {
+  else if (cfg.envio_automatico && (cfg.dias_envio ?? DEFAULT_PRESS_SETTINGS.dias_envio).includes(weekdayInBrasilia(now))) {
     const at = scheduledRunToday(cfg.horario_envio, now);
     if (at && now >= at && (!lastStart || lastStart < at)) motivo = `horário automático (${cfg.horario_envio})`;
   }

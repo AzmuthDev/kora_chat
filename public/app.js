@@ -1908,6 +1908,16 @@ function pressEmailEditor(c) {
   );
 }
 
+const PRESS_WEEKDAYS = [[1, "Seg"], [2, "Ter"], [3, "Qua"], [4, "Qui"], [5, "Sex"], [6, "Sáb"], [0, "Dom"]];
+
+/** "Seg, Qua e Sex" a partir de [1, 3, 5]. */
+function pressDaysLabel(days) {
+  const names = PRESS_WEEKDAYS.filter(([n]) => (days ?? []).includes(n)).map(([, l]) => l);
+  if (names.length === 7) return "todo dia";
+  if (!names.length) return "nenhum dia";
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} e ${names.at(-1)}`;
+}
+
 /** Quando o agente roda: horário automático, última execução e o botão "Rodar agora". */
 function pressRunBar(settings) {
   const configured = Boolean(settings.release && settings.nome_portal);
@@ -1916,7 +1926,7 @@ function pressRunBar(settings) {
   else if (settings.run_requested_at) parts.push("Pedido feito: o agente começa em até 5 minutos.");
   else if (settings.run_started_at) parts.push(`Última execução: ${dateTime(settings.run_started_at)}.`);
   else parts.push("O agente ainda não rodou.");
-  parts.push(settings.envio_automatico ? `Roda sozinho todo dia às ${settings.horario_envio} (Brasília).` : "Horário automático desligado.");
+  parts.push(settings.envio_automatico ? `Roda sozinho ${pressDaysLabel(settings.dias_envio) === "todo dia" ? "todo dia" : `em ${pressDaysLabel(settings.dias_envio)}`} às ${settings.horario_envio} (Brasília).` : "Horário automático desligado.");
   parts.push(settings.modo === "enviar" ? "Modo: enviar." : "Modo: rascunho (nada sai sem revisão).");
 
   const run = h("button", { type: "button", disabled: settings.em_andamento || !!settings.run_requested_at || !configured }, "Rodar agora");
@@ -1956,7 +1966,9 @@ function pressSettingsSection(settings) {
       onsubmit: async (e) => {
         e.preventDefault();
         errors.textContent = "";
-        const body = Object.fromEntries(new FormData(form));
+        const fd = new FormData(form);
+        const body = Object.fromEntries(fd);
+        body.dias_envio = fd.getAll("dias_envio").map(Number);
         await withBusy(e.submitter, async () => {
           try {
             await api(acc("/press/settings"), { method: "PUT", body });
@@ -2015,11 +2027,19 @@ function pressSettingsSection(settings) {
         h(
           "label",
           null,
-          "Rodar sozinho todo dia",
-          h("span", { class: "hint" }, "O agente roda uma vez por dia no horário ao lado, no modo escolhido acima."),
-          h("select", { name: "envio_automatico" }, h("option", { value: "false", selected: !settings.envio_automatico }, "Não, só quando eu clicar em Rodar agora"), h("option", { value: "true", selected: !!settings.envio_automatico }, "Sim, no horário ao lado")),
+          "Rodar sozinho",
+          h("span", { class: "hint" }, "O agente roda uma vez em cada dia marcado abaixo, no horário ao lado e no modo escolhido acima."),
+          h("select", { name: "envio_automatico" }, h("option", { value: "false", selected: !settings.envio_automatico }, "Não, só quando eu clicar em Rodar agora"), h("option", { value: "true", selected: !!settings.envio_automatico }, "Sim, nos dias e no horário escolhidos")),
         ),
         text("horario_envio", "Horário (Brasília)", "Ele começa em até 5 minutos depois deste horário.", { type: "time", required: true }),
+      ),
+      h(
+        "div",
+        { class: "press-days", role: "group", "aria-label": "Dias em que roda sozinho" },
+        h("span", null, "Dias em que roda sozinho"),
+        ...PRESS_WEEKDAYS.map(([n, label]) =>
+          h("label", null, h("input", { type: "checkbox", name: "dias_envio", value: String(n), checked: (settings.dias_envio ?? [1, 2, 3, 4, 5]).includes(n) }), label),
+        ),
       ),
     ),
     h("h3", null, "Prévia do e-mail"),

@@ -67,6 +67,11 @@ const settings = z.object({
   // O formulário manda "true"/"false" (select); a API também aceita booleano.
   envio_automatico: z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]).default(false),
   horario_envio: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM").default("09:00"),
+  dias_envio: z
+    .array(z.coerce.number().int().min(0).max(6))
+    .max(7)
+    .transform((d) => [...new Set(d)].sort((a, b) => a - b))
+    .default([1, 2, 3, 4, 5]),
 });
 
 /** Contatos de imprensa de uma empresa. Registrado dentro de /api, que já checou o acesso. */
