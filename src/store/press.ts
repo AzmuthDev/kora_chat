@@ -162,6 +162,10 @@ export type PressSettings = {
   lote_sem_email: number;
   espera_segundos: number;
   modelo: string;
+  /** Liga a execução diária do agente no horário abaixo. */
+  envio_automatico: boolean;
+  /** "HH:MM", horário de Brasília. */
+  horario_envio: string;
 };
 
 /** Valores de quem ainda não configurou nada: modo rascunho e aquecimento lento, para não cair no spam. */
@@ -181,18 +185,120 @@ export const DEFAULT_PRESS_SETTINGS: PressSettings = {
   lote_sem_email: 30,
   espera_segundos: 90,
   modelo: "claude-haiku-5.5",
+  envio_automatico: false,
+  horario_envio: "09:00",
 };
 
-export async function getPressSettings(q: Queryable, accountId: string): Promise<PressSettings & { updated_at: string | null }> {
-  const { rows } = await q.query<{ settings: unknown; updated_at: string }>(
-    "SELECT settings, updated_at FROM press_settings WHERE account_id = $1",
+/** Quando o agente rodou e se tem alguma execução pedida ou em andamento. */
+export type PressRunState = {
+  run_requested_at: string | null;
+  run_started_at: string | null;
+  run_finished_at: string | null;
+  run_error: string | null;
+  em_andamento: boolean;
+};
+
+/** Execução sem aviso de fim há mais que isto é dada como perdida (o n8n caiu no meio). */
+const RUN_STALE_MS = 3 * 60 * 60 * 1000;
+/** Brasil não tem horário de verão desde 2019: Brasília é sempre UTC-3. */
+const BRASILIA_OFFSET = "-03:00";
+
+type SettingsRow = {
+  settings: unknown;
+  updated_at: string;
+  run_requested_at: Date | string | null;
+  run_started_at: Date | string | null;
+  run_finished_at: Date | string | null;
+  run_error: string | null;
+};
+
+const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
+
+function runState(row: SettingsRow | undefined, now = new Date()): PressRunState {
+  const started = row?.run_started_at ? new Date(row.run_started_at) : null;
+  const finished = row?.run_finished_at ? new Date(row.run_finished_at) : null;
+  const running = !!started && (!finished || finished < started) && now.getTime() - started.getTime() < RUN_STALE_MS;
+  return {
+    run_requested_at: iso(row?.run_requested_at),
+    run_started_at: iso(started),
+    run_finished_at: iso(finished),
+    run_error: row?.run_error ?? null,
+    em_andamento: running,
+  };
+}
+
+export async function getPressSettings(q: Queryable, accountId: string): Promise<PressSettings & PressRunState & { updated_at: string | null }> {
+  const { rows } = await q.query<SettingsRow>(
+    "SELECT settings, updated_at, run_requested_at, run_started_at, run_finished_at, run_error FROM press_settings WHERE account_id = $1",
     [accountId],
   );
   const saved = rows[0] ? (parseJson<Partial<PressSettings>>(rows[0].settings) ?? {}) : {};
-  return { ...DEFAULT_PRESS_SETTINGS, ...saved, updated_at: rows[0]?.updated_at ?? null };
+  return { ...DEFAULT_PRESS_SETTINGS, ...saved, ...runState(rows[0]), updated_at: rows[0]?.updated_at ?? null };
+}
+
+/** Horário de hoje (em Brasília) em que a execução automática deve começar. */
+export function scheduledRunToday(horario: string, now = new Date()): Date | null {
+  if (!/^\d{2}:\d{2}$/.test(horario)) return null;
+  const today = new Date(now.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return new Date(`${today}T${horario}:00${BRASILIA_OFFSET}`);
+}
+
+async function ensureSettingsRow(q: Queryable, accountId: string) {
+  await q.query("INSERT IGNORE INTO press_settings (account_id, settings) VALUES ($1, '{}')", [accountId]);
+}
+
+/** Botão "Rodar agora" do painel: o agente pega o pedido na próxima consulta. */
+export async function requestPressRun(q: Queryable, accountId: string) {
+  await ensureSettingsRow(q, accountId);
+  await q.query("UPDATE press_settings SET run_requested_at = $2 WHERE account_id = $1", [accountId, new Date()]);
+  return getPressSettings(q, accountId);
+}
+
+export type PressRunClaim = { executar: boolean; motivo: string };
+
+/** O agente do n8n pergunta, de tempos em tempos, se deve rodar agora. Se sim, a execução já fica
+ *  marcada como em andamento, para a próxima consulta não começar outra por cima (envio duplicado). */
+export async function claimPressRun(q: Queryable, accountId: string, now = new Date()): Promise<PressRunClaim> {
+  await ensureSettingsRow(q, accountId);
+  const { rows } = await q.query<SettingsRow>(
+    "SELECT settings, updated_at, run_requested_at, run_started_at, run_finished_at, run_error FROM press_settings WHERE account_id = $1 FOR UPDATE",
+    [accountId],
+  );
+  const row = rows[0];
+  const state = runState(row, now);
+  if (state.em_andamento) return { executar: false, motivo: "já tem uma execução em andamento" };
+
+  const cfg = { ...DEFAULT_PRESS_SETTINGS, ...(parseJson<Partial<PressSettings>>(row?.settings) ?? {}) };
+  const lastStart = row?.run_started_at ? new Date(row.run_started_at) : null;
+  const requested = row?.run_requested_at ? new Date(row.run_requested_at) : null;
+  let motivo = "";
+  if (requested && (!lastStart || requested > lastStart)) motivo = "pedido no painel";
+  else if (cfg.envio_automatico) {
+    const at = scheduledRunToday(cfg.horario_envio, now);
+    if (at && now >= at && (!lastStart || lastStart < at)) motivo = `horário automático (${cfg.horario_envio})`;
+  }
+  if (!motivo) return { executar: false, motivo: "nada para rodar agora" };
+
+  await q.query(
+    "UPDATE press_settings SET run_started_at = $2, run_requested_at = NULL, run_error = NULL WHERE account_id = $1",
+    [accountId, now],
+  );
+  return { executar: true, motivo };
+}
+
+/** Fim da execução, com o erro se ela parou no meio. */
+export async function finishPressRun(q: Queryable, accountId: string, error: string | null) {
+  await ensureSettingsRow(q, accountId);
+  await q.query("UPDATE press_settings SET run_finished_at = $2, run_error = $3 WHERE account_id = $1", [
+    accountId,
+    new Date(),
+    error ? error.slice(0, 500) : null,
+  ]);
+  return getPressSettings(q, accountId);
 }
 
 export async function savePressSettings(q: Queryable, accountId: string, settings: PressSettings) {
+  // Só a mensagem e o ritmo: o estado das execuções fica nas colunas run_*.
   await q.query(
     `INSERT INTO press_settings (account_id, settings) VALUES ($1, $2)
      ON DUPLICATE KEY UPDATE settings = VALUES(settings)`,

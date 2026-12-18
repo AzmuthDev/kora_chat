@@ -1878,6 +1878,7 @@ async function renderPress(main) {
       filterSelect,
       h("button", { type: "button", class: "secondary", onclick: () => route() }, "Atualizar"),
     ),
+    pressRunBar(settings),
     pressSettingsSection(settings),
     counters,
     table,
@@ -1904,6 +1905,35 @@ function pressEmailEditor(c) {
     h("label", null, "Assunto", subject),
     h("label", null, "Texto", body),
     h("div", null, save),
+  );
+}
+
+/** Quando o agente roda: horário automático, última execução e o botão "Rodar agora". */
+function pressRunBar(settings) {
+  const configured = Boolean(settings.release && settings.nome_portal);
+  const parts = [];
+  if (settings.em_andamento) parts.push(`Rodando desde ${dateTime(settings.run_started_at)}.`);
+  else if (settings.run_requested_at) parts.push("Pedido feito: o agente começa em até 5 minutos.");
+  else if (settings.run_started_at) parts.push(`Última execução: ${dateTime(settings.run_started_at)}.`);
+  else parts.push("O agente ainda não rodou.");
+  parts.push(settings.envio_automatico ? `Roda sozinho todo dia às ${settings.horario_envio} (Brasília).` : "Horário automático desligado.");
+  parts.push(settings.modo === "enviar" ? "Modo: enviar." : "Modo: rascunho (nada sai sem revisão).");
+
+  const run = h("button", { type: "button", disabled: settings.em_andamento || !!settings.run_requested_at || !configured }, "Rodar agora");
+  run.addEventListener("click", () =>
+    withBusy(run, async () => {
+      await api(acc("/press/run"), { method: "POST", body: {} });
+      toast(settings.modo === "enviar" ? "Pedido feito. O agente começa a enviar em até 5 minutos." : "Pedido feito. Em até 5 minutos os e-mails começam a aparecer aqui para revisar.");
+      route();
+    }),
+  );
+  return h(
+    "div",
+    { class: "block press-run" },
+    h("div", null, h("strong", null, "Agente"), " ", h("span", null, parts.join(" "))),
+    settings.run_error ? h("p", { class: "form-errors", role: "alert" }, `A última execução parou: ${settings.run_error}`) : null,
+    !configured ? h("p", { class: "muted small" }, "Preencha a mensagem abaixo para liberar o agente.") : null,
+    h("div", null, run),
   );
 }
 
@@ -1982,6 +2012,14 @@ function pressSettingsSection(settings) {
         num("limite_maximo", "Teto de e-mails por dia", "Confira com a Hostinger o limite diário do plano do e-mail do portal.", 0, 2000),
         num("lote_sem_email", "Contatos sem e-mail por execução", "Quem só tem WhatsApp ou X: o agente prepara a mensagem para você enviar à mão.", 0, 500),
         num("espera_segundos", "Pausa entre contatos (segundos)", "Pausas maiores parecem envio humano e ajudam a não cair no spam.", 10, 3600),
+        h(
+          "label",
+          null,
+          "Rodar sozinho todo dia",
+          h("span", { class: "hint" }, "O agente roda uma vez por dia no horário ao lado, no modo escolhido acima."),
+          h("select", { name: "envio_automatico" }, h("option", { value: "false", selected: !settings.envio_automatico }, "Não, só quando eu clicar em Rodar agora"), h("option", { value: "true", selected: !!settings.envio_automatico }, "Sim, no horário ao lado")),
+        ),
+        text("horario_envio", "Horário (Brasília)", "Ele começa em até 5 minutos depois deste horário.", { type: "time", required: true }),
       ),
     ),
     h("h3", null, "Prévia do e-mail"),

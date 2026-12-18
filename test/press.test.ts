@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { auth, setup, type TestEnv } from "./helpers.js";
+import { claimPressRun, scheduledRunToday } from "../src/store/press.js";
 
 let env: TestEnv;
 beforeEach(async () => {
@@ -118,6 +119,8 @@ describe("mensagem da campanha", () => {
     lote_sem_email: 30,
     espera_segundos: 90,
     modelo: "claude-haiku-5.5",
+    envio_automatico: true,
+    horario_envio: "09:30",
   };
 
   it("começa com os valores padrão e guarda o que foi salvo", async () => {
@@ -132,9 +135,55 @@ describe("mensagem da campanha", () => {
   });
 
   it("recusa data, site e espera inválidos", async () => {
-    for (const bad of [{ inicio_envios: "05/01/2027" }, { site: "portal" }, { espera_segundos: 1 }, { email_remetente: "yyz" }]) {
+    for (const bad of [{ inicio_envios: "05/01/2027" }, { site: "portal" }, { espera_segundos: 1 }, { email_remetente: "yyz" }, { horario_envio: "25:00" }]) {
       const res = await env.app.inject({ method: "PUT", url: `${base()}/settings`, headers: auth(), payload: { ...settings, ...bad } });
       expect(res.statusCode).toBe(400);
     }
+  });
+});
+
+describe("quando o agente roda", () => {
+  const claim = () => env.app.inject({ method: "POST", url: `${base()}/run/claim`, headers: auth() });
+
+  it("o horário automático é de Brasília", () => {
+    // 12:00 UTC = 09:00 em Brasília.
+    expect(scheduledRunToday("09:00", new Date("2027-01-05T12:30:00Z"))?.toISOString()).toBe("2027-01-05T12:00:00.000Z");
+    // 01:00 UTC do dia 6 ainda é dia 5 em Brasília.
+    expect(scheduledRunToday("09:00", new Date("2027-01-06T01:00:00Z"))?.toISOString()).toBe("2027-01-05T12:00:00.000Z");
+  });
+
+  it("sem pedido nem horário, não roda; o botão faz rodar uma vez e trava até terminar", async () => {
+    expect((await claim()).json()).toEqual({ executar: false, motivo: "nada para rodar agora" });
+
+    const req = await env.app.inject({ method: "POST", url: `${base()}/run`, headers: auth(), payload: {} });
+    expect(req.statusCode, req.body).toBe(200);
+    expect(req.json().run_requested_at).toBeTruthy();
+
+    expect((await claim()).json()).toMatchObject({ executar: true, motivo: "pedido no painel" });
+    const running = (await env.app.inject({ url: `${base()}/settings`, headers: auth() })).json();
+    expect(running).toMatchObject({ em_andamento: true, run_requested_at: null });
+
+    // Outro clique durante a execução espera ela acabar: nada de envio duplicado.
+    await env.app.inject({ method: "POST", url: `${base()}/run`, headers: auth(), payload: {} });
+    expect((await claim()).json()).toMatchObject({ executar: false, motivo: "já tem uma execução em andamento" });
+
+    const fin = await env.app.inject({ method: "POST", url: `${base()}/run/finish`, headers: auth(), payload: { error: "Falta o release" } });
+    expect(fin.json()).toMatchObject({ em_andamento: false, run_error: "Falta o release" });
+    expect((await claim()).json()).toMatchObject({ executar: true, motivo: "pedido no painel" });
+  });
+
+  it("roda uma vez por dia depois do horário automático", async () => {
+    await env.app.inject({
+      method: "PUT",
+      url: `${base()}/settings`,
+      headers: auth(),
+      payload: { nome_portal: "P", site: "", remetente: "", assinatura: "", assunto_padrao: "", release: "R", modo: "rascunho", inicio_envios: "", limite_inicial: 45, aumento_semanal: 20, limite_maximo: 150, lote_sem_email: 30, espera_segundos: 90, modelo: "claude-haiku-5.5", envio_automatico: "true", horario_envio: "09:00" },
+    });
+    const at = (iso: string) => env.db.tx((q) => claimPressRun(q, env.accountId, new Date(iso)));
+    expect(await at("2027-01-05T11:55:00Z")).toMatchObject({ executar: false }); // 08:55
+    expect(await at("2027-01-05T12:05:00Z")).toMatchObject({ executar: true, motivo: "horário automático (09:00)" });
+    await env.app.inject({ method: "POST", url: `${base()}/run/finish`, headers: auth(), payload: {} });
+    expect(await at("2027-01-05T15:00:00Z")).toMatchObject({ executar: false }); // mesmo dia
+    expect(await at("2027-01-06T12:01:00Z")).toMatchObject({ executar: true }); // dia seguinte
   });
 });

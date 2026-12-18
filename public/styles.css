@@ -1540,3 +1540,8 @@ dialog.media-dialog:not([open]) {
   margin-top: 4px;
   font: inherit;
 }
+
+/* Imprensa: barra do agente (horário, última execução, Rodar agora). */
+.press-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.press-run > div:first-child { flex: 1 1 28rem; }
+.press-run .form-errors, .press-run .muted { flex-basis: 100%; margin: 0; }

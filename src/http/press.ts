@@ -10,6 +10,9 @@ import {
   PRESS_STATUSES,
   PRESS_TYPES,
   getPressSettings,
+  claimPressRun,
+  finishPressRun,
+  requestPressRun,
   pressSummary,
   savePressSettings,
   updatePressContact,
@@ -61,6 +64,9 @@ const settings = z.object({
   lote_sem_email: z.coerce.number().int().min(0).max(500),
   espera_segundos: z.coerce.number().int().min(10).max(3600),
   modelo: z.enum(["claude-haiku-5.5", "claude-sonnet-5.5"]),
+  // O formulário manda "true"/"false" (select); a API também aceita booleano.
+  envio_automatico: z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]).default(false),
+  horario_envio: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "use HH:MM").default("09:00"),
 });
 
 /** Contatos de imprensa de uma empresa. Registrado dentro de /api, que já checou o acesso. */
@@ -93,6 +99,25 @@ export function registerPressRoutes(api: FastifyInstance, deps: AppDeps): void {
     const { accountId } = params.parse(req.params);
     const body = settings.parse(req.body);
     return savePressSettings(deps.db, accountId, body);
+  });
+
+  /** Botão "Rodar agora" do painel. */
+  api.post("/api/accounts/:accountId/press/run", async (req) => {
+    const { accountId } = params.parse(req.params);
+    return requestPressRun(deps.db, accountId);
+  });
+
+  /** O agente do n8n consulta isto a cada poucos minutos: { executar, motivo }. */
+  api.post("/api/accounts/:accountId/press/run/claim", async (req) => {
+    const { accountId } = params.parse(req.params);
+    return deps.db.tx((q) => claimPressRun(q, accountId));
+  });
+
+  /** O agente avisa que terminou ({ error } se parou no meio). */
+  api.post("/api/accounts/:accountId/press/run/finish", async (req) => {
+    const { accountId } = params.parse(req.params);
+    const body = z.object({ error: z.string().max(2000).nullish() }).parse(req.body ?? {});
+    return finishPressRun(deps.db, accountId, body.error ?? null);
   });
 
   api.get("/api/accounts/:accountId/press/summary", async (req) => {
